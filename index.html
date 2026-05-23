@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>远程联机贪吃蛇对战</title>
+    <!-- 核心联机库 -->
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: Arial, sans-serif;
+        }
+        body {
+            background: #121212;
+            color: white;
+            text-align: center;
+            padding: 20px;
+        }
+        .container {
+            max-width: 500px;
+            margin: 0 auto;
+        }
+        h1 {
+            color: #00ffcc;
+            margin: 20px 0;
+        }
+        .room {
+            margin: 20px 0;
+        }
+        input {
+            padding: 10px;
+            width: 180px;
+            font-size: 16px;
+            border-radius: 5px;
+            border: none;
+            text-align: center;
+        }
+        button {
+            padding: 10px 20px;
+            margin: 5px;
+            background: #00ffcc;
+            color: black;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        button:hover {
+            background: #00ddaa;
+        }
+        #status {
+            color: #ffcc00;
+            margin: 15px 0;
+            font-size: 18px;
+        }
+        canvas {
+            border: 3px solid #00ffcc;
+            background: #000;
+            display: none;
+            margin: 0 auto;
+        }
+        .controls {
+            display: none;
+            margin-top: 15px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎮 远程联机贪吃蛇对战</h1>
+        <div class="room">
+            <input type="text" id="roomId" placeholder="输入房间号" maxlength="6">
+            <br><br>
+            <button onclick="createRoom()">创建房间</button>
+            <button onclick="joinRoom()">加入房间</button>
+            <div id="status">等待连接...</div>
+        </div>
+
+        <canvas id="game" width="500" height="500"></canvas>
+        <div class="controls" id="controls">
+            方向键控制你的蛇<br>
+            红色=你 | 蓝色=朋友
+        </div>
+    </div>
+
+    <script>
+        // 联机核心变量
+        let peer, conn;
+        let myId, roomId;
+        let isHost = false;
+        let gameStarted = false;
+
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+        const statusText = document.getElementById('status');
+        const controls = document.getElementById('controls');
+        const roomInput = document.getElementById('roomId');
+
+        // 游戏数据
+        const size = 20;
+        let snake1, snake2, dir1, dir2, food, score1, score2;
+
+        // 初始化联机
+        function initPeer() {
+            peer = new Peer();
+            peer.on('open', id => {
+                myId = id;
+                console.log("我的ID:", id);
+            });
+
+            // 接收加入请求
+            peer.on('connection', connection => {
+                conn = connection;
+                onConnect();
+            });
+        }
+
+        // 创建房间
+        function createRoom() {
+            roomId = Math.floor(100000 + Math.random() * 900000).toString();
+            roomInput.value = roomId;
+            isHost = true;
+            statusText.innerHTML = `房间已创建！<br>房间号：${roomId}<br>等待朋友加入...`;
+        }
+
+        // 加入房间
+        function joinRoom() {
+            roomId = roomInput.value.trim();
+            if (!roomId) {
+                statusText.innerHTML = "请输入房间号！";
+                return;
+            }
+            statusText.innerHTML = "正在加入房间...";
+            conn = peer.connect(roomId);
+            onConnect();
+        }
+
+        // 连接成功
+        function onConnect() {
+            conn.on('open', () => {
+                statusText.innerHTML = "✅ 连接成功！游戏开始！";
+                startGame();
+                conn.on('data', data => handleData(data));
+            });
+        }
+
+        // 发送数据
+        function send(data) {
+            if (conn) conn.send(data);
+        }
+
+        // 游戏逻辑开始
+        function startGame() {
+            document.querySelector('.room').style.display = 'none';
+            canvas.style.display = 'block';
+            controls.style.display = 'block';
+            gameStarted = true;
+
+            // 初始化蛇和方向
+            snake1 = [{x:10, y:10}];
+            snake2 = [{x:30, y:10}];
+            dir1 = {x:1, y:0};
+            dir2 = {x:-1, y:0};
+            score1 = 0;
+            score2 = 0;
+            spawnFood();
+
+            // 键盘控制
+            document.addEventListener('keydown', setDirection);
+            
+            // 启动游戏循环
+            gameLoop();
+        }
+
+        // 生成食物
+        function spawnFood() {
+            food = {
+                x: Math.floor(Math.random() * 25),
+                y: Math.floor(Math.random() * 25)
+            };
+        }
+
+        // 控制方向
+        function setDirection(e) {
+            if (e.key === 'ArrowUp' && dir1.y !== 1) dir1 = {x:0, y:-1};
+            if (e.key === 'ArrowDown' && dir1.y !== -1) dir1 = {x:0, y:1};
+            if (e.key === 'ArrowLeft' && dir1.x !== 1) dir1 = {x:-1, y:0};
+            if (e.key === 'ArrowRight' && dir1.x !== -1) dir1 = {x:1, y:0};
+            send({dir: dir1});
+        }
+
+        // 接收对方数据
+        function handleData(data) {
+            if (data.dir) dir2 = data.dir;
+            if (data.snake) snake2 = data.snake;
+            if (data.food) food = data.food;
+            if (data.score) score2 = data.score;
+        }
+
+        // 游戏主循环
+        function gameLoop() {
+            if (!gameStarted) return;
+
+            // 移动自己的蛇
+            let head1 = {x: snake1[0].x + dir1.x, y: snake1[0].y + dir1.y};
+            snake1.unshift(head1);
+
+            // 吃食物逻辑
+            let ate = false;
+            if (head1.x === food.x && head1.y === food.y) {
+                score1++;
+                spawnFood();
+                ate = true;
+            } else {
+                snake1.pop();
+            }
+
+            // 同步数据给对方
+            send({
+                snake: snake1,
+                food: food,
+                score: score1
+            });
+
+            // 绘制画面
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 绘制自己的蛇（红色）
+            ctx.fillStyle = '#ff3333';
+            snake1.forEach(p => ctx.fillRect(p.x*size, p.y*size, size-2, size-2));
+
+            // 绘制朋友的蛇（蓝色）
+            ctx.fillStyle = '#3333ff';
+            snake2.forEach(p => ctx.fillRect(p.x*size, p.y*size, size-2, size-2));
+
+            // 绘制食物
+            ctx.fillStyle = '#ffff00';
+            ctx.fillRect(food.x*size, food.y*size, size-2, size-2);
+
+            // 绘制分数
+            ctx.fillStyle = '#fff';
+            ctx.font = '20px Arial';
+            ctx.fillText(`你: ${score1} | 朋友: ${score2}`, 10, 30);
+
+            // 碰撞检测（撞墙或撞自己）
+            if (head1.x < 0 || head1.x >= 25 || head1.y < 0 || head1.y >= 25 ||
+                snake1.slice(1).some(s => s.x === head1.x && s.y === head1.y)) {
+                alert("你撞墙了！游戏结束！");
+                gameStarted = false;
+                location.reload();
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // 启动联机服务
+        initPeer();
+    </script>
+</body>
+</html>
